@@ -8,7 +8,8 @@ import { MpConexion } from '@/components/mp-conexion';
 import { CalendarSettings } from '@/components/calendar-settings';
 import type { DisponibilidadDia } from '@/lib/disponibilidad';
 import { INACTIVIDAD_DIAS_DEFAULT } from '@/lib/inactivos';
-import { PLANTILLA_CANCELACION_DEFAULT, PLANTILLA_CUMPLEANOS_DEFAULT } from '@/lib/whatsapp';
+import { PlantillasList } from '@/components/plantillas-list';
+import { cuerpoPara, type Plantilla } from '@/lib/plantillas';
 import { siteUrl } from '@/lib/mp';
 import { slugificar } from '@/lib/slug';
 import { senaModoDe } from '@/lib/sena';
@@ -18,6 +19,8 @@ import {
   guardarServicio,
   guardarEmpleado,
   eliminarEmpleado,
+  guardarPlantilla,
+  eliminarPlantilla,
   toggleServicio,
   toggleEmpleado,
   toggleEmpleadoServicio,
@@ -49,7 +52,7 @@ export default async function AjustesPage({
 }) {
   const { mp } = await searchParams;
   const supabase = await createServerSupabase();
-  const [{ data: tenant }, { data: dispo }, { data: cuentaMp }, { data: servicios }, { data: empleados }, { data: svcEmps }] =
+  const [{ data: tenant }, { data: dispo }, { data: cuentaMp }, { data: servicios }, { data: empleados }, { data: svcEmps }, { data: plantillas }] =
     await Promise.all([
       supabase.from('alma_tenants').select('nombre, profesion, settings, slug').maybeSingle(),
       supabase
@@ -68,6 +71,10 @@ export default async function AjustesPage({
       supabase
         .from('alma_service_employees')
         .select('service_id, employee_id'),
+      supabase
+        .from('alma_message_templates')
+        .select('id, tipo, nombre, cuerpo, predeterminada')
+        .order('created_at'),
     ]);
 
   const empPorServicio: Record<string, string[]> = {};
@@ -130,8 +137,6 @@ export default async function AjustesPage({
           sena_default: s.sena_default ?? 0,
           duracion_default: s.duracion_default ?? 45,
           inactividad_dias: s.inactividad_dias ?? INACTIVIDAD_DIAS_DEFAULT,
-          plantilla_cancelacion: s.plantilla_cancelacion ?? PLANTILLA_CANCELACION_DEFAULT,
-          plantilla_cumpleanos: s.plantilla_cumpleanos ?? PLANTILLA_CUMPLEANOS_DEFAULT,
           alias_mp: s.alias_mp ?? '',
           slug: tenant?.slug ?? slugificar(tenant?.nombre ?? ''),
         }}
@@ -147,6 +152,24 @@ export default async function AjustesPage({
           <LinkPublico url={`${siteUrl()}/t/${tenant.slug}`} />
         </section>
       )}
+
+      <section className="mt-8 border-t border-[var(--alma-border)] pt-6">
+        <h2 className="mb-1 text-[17px] font-semibold">Mensajes</h2>
+        <p className="mb-4 text-sm text-[var(--alma-text-muted)]">
+          Los textos que se abren en WhatsApp para recordar un turno, avisar una cancelación o
+          saludar en un cumpleaños. Las palabras entre llaves se completan solas.
+        </p>
+        <PlantillasList
+          plantillas={(plantillas ?? []) as Plantilla[]}
+          sinPlantilla={{
+            recordatorio: cuerpoPara([], 'recordatorio'),
+            cancelacion: cuerpoPara([], 'cancelacion', s.plantilla_cancelacion),
+            cumpleanos: cuerpoPara([], 'cumpleanos', s.plantilla_cumpleanos),
+          }}
+          onGuardar={guardarPlantilla}
+          onEliminar={eliminarPlantilla}
+        />
+      </section>
 
       <section className="mt-8 border-t border-[var(--alma-border)] pt-6">
         <h2 className="mb-1 text-[17px] font-semibold">Servicios</h2>

@@ -13,6 +13,7 @@ import { INACTIVIDAD_DIAS_DEFAULT } from '@/lib/inactivos';
 import type { DisponibilidadDia, DisponibilidadState } from '@/lib/disponibilidad';
 import { SLUG_RE } from '@/lib/slug';
 import { montoConsultaSchema } from '@/lib/monto';
+import { CUERPO_MAX, TIPOS_PLANTILLA } from '@/lib/plantillas';
 
 const ajustesSchema = z.object({
   nombre: z.string().trim().min(1, 'Contanos cómo te llamás.').max(80),
@@ -27,12 +28,6 @@ const ajustesSchema = z.object({
     .min(1, 'El período de inactividad tiene que ser de al menos 1 día.')
     .max(365, 'El período de inactividad puede ser de hasta un año (365 días).')
     .default(INACTIVIDAD_DIAS_DEFAULT),
-  plantilla_cancelacion: z
-    .string()
-    .trim()
-    .max(300, 'La plantilla puede tener hasta 300 caracteres.')
-    .default(''),
-  plantilla_cumpleanos: z.string().trim().max(300, 'La plantilla puede tener hasta 300 caracteres.').default(''),
   alias_mp: z.string().trim().max(60).default(''),
   slug: z
     .string()
@@ -76,8 +71,6 @@ export async function guardarAjustes(
     sena_default: montoSenaEfectivo(v.sena_default, v.sena_modo),
     duracion_default: v.duracion_default,
     inactividad_dias: v.inactividad_dias,
-    plantilla_cancelacion: v.plantilla_cancelacion || null,
-    plantilla_cumpleanos: v.plantilla_cumpleanos || null,
     alias_mp: v.alias_mp || null,
   };
 
@@ -363,4 +356,99 @@ export async function guardarDisponibilidad(
 
   revalidatePath('/ajustes');
   return { info: 'Guardado.' };
+}
+
+// ─── Plantillas de mensajes ─────────────────────────────
+
+const plantillaSchema = z.object({
+  id: z.string().uuid().optional().or(z.literal('')),
+  tipo: z.enum(TIPOS_PLANTILLA),
+  nombre: z.string().trim().min(1, 'Ponele un nombre a la plantilla.').max(60),
+  cuerpo: z
+    .string()
+    .trim()
+    .min(1, 'Escribí el mensaje.')
+    .max(CUERPO_MAX, `El mensaje puede tener hasta ${CUERPO_MAX} caracteres.`),
+  predeterminada: z.literal('on').optional(),
+});
+
+function revalidarMensajes() {
+  revalidatePath('/ajustes');
+  revalidatePath('/hoy');
+  revalidatePath('/cumpleanos');
+  revalidatePath('/agenda/[id]', 'page');
+}
+
+/**
+ * Crea o edita una plantilla. La primera de su tipo queda predeterminada sola;
+ * si se marca como predeterminada, las otras del mismo tipo dejan de serlo
+ * (en la base hay un índice único que admite una sola por tipo).
+ */
+export async function guardarPlantilla(
+  _prev: AjustesState,
+  formData: FormData,
+): Promise<AjustesState> {
+  const ctx = await getSessionContext();
+  if (!ctx) return { error: 'Tu sesión expiró. Volvé a entrar.' };
+
+  const parsed = plantillaSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  const v = parsed.data;
+
+  const supabase = await createServerSupabase();
+
+  const { data: otras } = await supabase
+    .from('alma_message_templates')
+    .select('id')
+    .eq('tenant_id', ctx.tenantId)
+    .eq('tipo', v.tipo)
+    .neq('id', v.id || '00000000-0000-0000-0000-000000000000');
+  const predeterminada = v.predeterminada === 'on' || !otras?.length;
+
+  if (predeterminada && otras?.length) {
+    const { error } = await supabase
+      .from('alma_message_templates')
+      .update({ predeterminada: false })
+      .eq('tenant_id', ctx.tenantId)
+      .eq('tipo', v.tipo)
+      .eq('predeterminada', true);
+    if (error) return { error: 'No pudimos guardar la plantilla.' };
+  }
+
+  const fila = { tipo: v.tipo, nombre: v.nombre, cuerpo: v.cuerpo, predeterminada };
+  const { error } = v.id
+    ? await supabase
+        .from('alma_message_templates')
+        .update(fila)
+        .eq('id', v.id)
+        .eq('tenant_id', ctx.tenantId)
+    : await supabase.from('alma_message_templates').insert({ ...fila, tenant_id: ctx.tenantId });
+  if (error) return { error: 'No pudimos guardar la plantilla.' };
+
+  revalidarMensajes();
+  return { info: 'Plantilla guardada.' };
+}
+
+export async function eliminarPlantilla(
+  _prev: AjustesState,
+  formData: FormData,
+): Promise<AjustesState> {
+  const ctx = await getSessionContext();
+  if (!ctx) return { error: 'Tu sesión expiró. Volvé a entrar.' };
+
+  const parsed = z.object({ id: z.string().uuid() }).safeParse({ id: formData.get('id') });
+  if (!parsed.success) return { error: 'Plantilla inválida.' };
+
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase
+    .from('alma_message_templates')
+    .delete()
+    .eq('id', parsed.data.id)
+    .eq('tenant_id', ctx.tenantId)
+    .select('id');
+  if (error) return { error: 'No pudimos borrar la plantilla.' };
+  if (!data?.length) return { error: 'No encontramos esa plantilla.' };
+
+  revalidarMensajes();
+  return { info: 'Plantilla borrada.' };
 }

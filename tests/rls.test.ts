@@ -281,6 +281,43 @@ describe('aislamiento multi-tenant (RLS)', () => {
     expect(Number(sigue?.monto)).toBe(15000);
   });
 
+  it('las plantillas de mensajes de un tenant no se ven ni se tocan desde otro', async () => {
+    const [a, b] = users;
+    const { data: plantillaB, error: insErr } = await b.client
+      .from('alma_message_templates')
+      .insert({ tenant_id: b.tenantId, tipo: 'recordatorio', nombre: 'De B', cuerpo: 'Hola {nombre}' })
+      .select('id')
+      .single();
+    expect(insErr).toBeNull();
+
+    const { data: lista } = await a.client
+      .from('alma_message_templates')
+      .select('id')
+      .eq('id', plantillaB!.id);
+    expect(lista).toEqual([]);
+
+    const { data: editada } = await a.client
+      .from('alma_message_templates')
+      .update({ cuerpo: 'Hackeado' })
+      .eq('id', plantillaB!.id)
+      .select();
+    expect(editada).toEqual([]);
+
+    const { error: intruso } = await a.client
+      .from('alma_message_templates')
+      .insert({ tenant_id: b.tenantId, tipo: 'recordatorio', nombre: 'Intrusa', cuerpo: 'x' });
+    expect(intruso?.code).toBe('42501');
+  });
+
+  it('una sola plantilla predeterminada por tipo', async () => {
+    const [a] = users;
+    const fila = { tenant_id: a.tenantId, tipo: 'cumpleanos', cuerpo: 'Feliz cumple', predeterminada: true };
+    const { error: primera } = await a.client.from('alma_message_templates').insert({ ...fila, nombre: 'Uno' });
+    expect(primera).toBeNull();
+    const { error: segunda } = await a.client.from('alma_message_templates').insert({ ...fila, nombre: 'Dos' });
+    expect(segunda?.code).toBe('23505');
+  });
+
   it('el cliente no puede escribir en alma_payments (reservado al servidor)', async () => {
     const [a] = users;
     const { error } = await a.client

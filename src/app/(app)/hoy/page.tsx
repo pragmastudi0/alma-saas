@@ -7,12 +7,15 @@ import { EstadoBadge } from '@/components/estado-badge';
 import { EmptyState } from '@/components/empty-state';
 import { Fab, AccionNueva } from '@/components/fab';
 import { nombrePaciente } from '@/lib/caja';
-import { etiquetaDia, hoyISO } from '@/lib/fecha';
-import { pesos } from '@/lib/format';
+import { addDias, etiquetaDia, hoyISO } from '@/lib/fecha';
+import { siteUrl } from '@/lib/mp';
+import { cargarPlantillas, cuandoTexto, cuerpoPara, opcionesPara, renderPlantilla } from '@/lib/plantillas';
+import { RecordarWhatsApp } from '@/components/recordar-whatsapp';
+import { normalizarTelAR } from '@/lib/whatsapp';
+import { horaCorta, pesos } from '@/lib/format';
 import { senaModoDe } from '@/lib/sena';
 import { cargarCumpleanos, type Cumpleanos } from '@/lib/cumpleanos';
 import { CumpleanosCard } from '@/components/cumpleanos-card';
-import { PLANTILLA_CUMPLEANOS_DEFAULT } from '@/lib/whatsapp';
 
 export default async function HoyPage() {
   const ctx = await getSessionContext();
@@ -20,7 +23,7 @@ export default async function HoyPage() {
 
   const supabase = await createServerSupabase();
   const { data: tenantFecha, error: tenantFechaError } = await supabase
-    .from('alma_tenants').select('timezone, settings').eq('id', ctx.tenantId).single();
+    .from('alma_tenants').select('nombre, timezone, slug, settings').eq('id', ctx.tenantId).single();
   if (tenantFechaError || !tenantFecha) throw new Error('No pudimos cargar Hoy.');
   const dia = hoyISO(tenantFecha.timezone);
   let cumpleanosHoy: Cumpleanos[] = [];
@@ -30,10 +33,8 @@ export default async function HoyPage() {
   } catch {
     cumpleanosError = true;
   }
-  const plantillaCumpleanos =
-    (tenantFecha.settings as { plantilla_cumpleanos?: string | null }).plantilla_cumpleanos
-    ?? PLANTILLA_CUMPLEANOS_DEFAULT;
-  const [{ data }, { data: caja }, { data: futuros }] = await Promise.all([
+  const manana = addDias(dia, 1);
+  const [{ data }, { data: caja }, { data: futuros }, { data: aRecordar }, plantillas] = await Promise.all([
     supabase
       .from('alma_appointments')
       .select('id, hora, duracion_min, precio, estado, alma_patients(nombre, apellido), alma_employees(nombre)')
@@ -48,7 +49,56 @@ export default async function HoyPage() {
       .order('fecha', { ascending: true })
       .order('hora', { ascending: true })
       .limit(6),
+    // Para recordar: confirmados de hoy y mañana, con lo que pide la plantilla.
+    supabase
+      .from('alma_appointments')
+      .select(
+        'id, fecha, hora, recordatorio_at, patient_id, alma_patients(nombre, apellido, telefono), alma_services(nombre), alma_employees(nombre)',
+      )
+      .in('fecha', [dia, manana])
+      .eq('estado', 'confirmado')
+      .order('fecha', { ascending: true })
+      .order('hora', { ascending: true }),
+    cargarPlantillas(supabase),
   ]);
+
+  const plantillaCumpleanos = cuerpoPara(
+    plantillas,
+    'cumpleanos',
+    (tenantFecha.settings as { plantilla_cumpleanos?: string | null }).plantilla_cumpleanos,
+  );
+
+  // Cada turno a recordar con su mensaje ya armado (una opción por plantilla).
+  const opcionesRec = opcionesPara(plantillas, 'recordatorio');
+  const recordar = (aRecordar ?? []).map((r) => {
+    const pac = (Array.isArray(r.alma_patients) ? r.alma_patients[0] : r.alma_patients) as
+      | { nombre?: string; apellido?: string; telefono?: string }
+      | null;
+    const servicio = (r.alma_services as { nombre?: string } | null)?.nombre ?? '';
+    const empleado = (r.alma_employees as { nombre?: string } | null)?.nombre ?? '';
+    const datos = {
+      nombre: pac?.nombre ?? 'Paciente',
+      apellido: pac?.apellido ?? '',
+      cuando: cuandoTexto(r.fecha, dia),
+      fecha: etiquetaDia(r.fecha),
+      hora: horaCorta(String(r.hora)),
+      servicio,
+      profesional: empleado || tenantFecha.nombre || '',
+      consultorio: tenantFecha.nombre ?? '',
+      link_turno: tenantFecha.slug ? `${siteUrl()}/t/${tenantFecha.slug}/turno/${r.id}` : '',
+    };
+    return {
+      id: r.id,
+      fecha: r.fecha,
+      hora: datos.hora,
+      patientId: r.patient_id as string,
+      paciente: nombrePaciente(pac) || 'Paciente',
+      telefono: pac?.telefono ?? '',
+      recordado: Boolean(r.recordatorio_at),
+      opciones: opcionesRec.map((o) => ({ nombre: o.nombre, mensaje: renderPlantilla(o.cuerpo, datos) })),
+    };
+  });
+  const pendientesRecordar = recordar.filter((r) => !r.recordado).length;
 
   const senaModo = senaModoDe(tenantFecha.settings);
 
@@ -144,6 +194,53 @@ export default async function HoyPage() {
         )}
       </section>
       </div>
+
+      {recordar.length > 0 && (
+        <section className="mt-6">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-[.08em] text-[var(--alma-text-muted)]">
+              Para recordar
+            </h2>
+            <p className="tnum text-xs text-[var(--alma-text-muted)]">
+              {pendientesRecordar === 0
+                ? 'Ya recordaste a todos'
+                : `${pendientesRecordar} sin recordar`}
+            </p>
+          </div>
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {recordar.map((r) => (
+              <li
+                key={r.id}
+                className="flex items-center gap-3 rounded-lg border border-[var(--alma-border)] bg-[var(--alma-surface)] px-3.5 py-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{r.paciente}</p>
+                  <p className="mt-0.5 truncate text-xs text-[var(--alma-text-muted)]">
+                    {r.fecha === dia ? 'Hoy' : 'Mañana'} · <span className="tnum">{r.hora}</span>
+                    {r.recordado && <span> · Recordado</span>}
+                  </p>
+                </div>
+                {normalizarTelAR(r.telefono) ? (
+                  <RecordarWhatsApp
+                    id={r.id}
+                    telefono={r.telefono}
+                    opciones={r.opciones}
+                    recordado={r.recordado}
+                    compacto
+                  />
+                ) : (
+                  <Link
+                    href={`/pacientes/${r.patientId}/editar`}
+                    className="text-xs font-semibold text-[var(--alma-action)] transition-opacity duration-micro ease-alma hover:opacity-80"
+                  >
+                    Sin teléfono
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="mt-6">
         <div className="mb-3 flex items-center justify-between">

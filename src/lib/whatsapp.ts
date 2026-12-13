@@ -2,6 +2,11 @@
  * WhatsApp semi-automático vía wa.me (sin API, sin credenciales).
  * El profesional abre WhatsApp con el mensaje ya escrito y envía a mano.
  */
+import {
+  PLANTILLA_CANCELACION_DEFAULT,
+  PLANTILLA_CUMPLEANOS_DEFAULT,
+  renderPlantilla,
+} from '@/lib/plantillas';
 
 /**
  * Normaliza un teléfono argentino a dígitos con código país + móvil (549…).
@@ -29,23 +34,13 @@ export function waLink(telefono: string, mensaje: string): string | null {
   return `https://wa.me/${tel}?text=${encodeURIComponent(mensaje)}`;
 }
 
-export function mensajeRecordatorio(nombre: string, fecha: string, hora: string): string {
-  return `Hola ${nombre}! Te recuerdo tu turno del ${fecha} a las ${hora}. ¡Nos vemos!`;
-}
-
-export const PLANTILLA_CANCELACION_DEFAULT =
-  'Hola {nombre}! Te escribo porque tengo que cancelar tu turno del {fecha} a las {hora}. Contestame por acá y lo reprogramamos. ¡Perdón por las molestias!';
-
-export const PLANTILLA_CUMPLEANOS_DEFAULT =
-  '¡Feliz cumpleaños, {nombre}! Que tengas un lindo día. ¡Un abrazo!';
+export { PLANTILLA_CANCELACION_DEFAULT, PLANTILLA_CUMPLEANOS_DEFAULT };
 
 export function mensajeCumpleanos(
   plantilla: string,
   datos: { nombre: string; apellido: string },
 ): string {
-  return (plantilla.trim() || PLANTILLA_CUMPLEANOS_DEFAULT)
-    .replaceAll('{nombre}', datos.nombre)
-    .replaceAll('{apellido}', datos.apellido);
+  return renderPlantilla(plantilla, datos, PLANTILLA_CUMPLEANOS_DEFAULT);
 }
 
 /**
@@ -56,12 +51,7 @@ export function mensajeCancelacion(
   plantilla: string,
   datos: { nombre: string; apellido: string; fecha: string; hora: string },
 ): string {
-  const base = plantilla.trim() || PLANTILLA_CANCELACION_DEFAULT;
-  return base
-    .replaceAll('{nombre}', datos.nombre)
-    .replaceAll('{apellido}', datos.apellido)
-    .replaceAll('{fecha}', datos.fecha)
-    .replaceAll('{hora}', datos.hora);
+  return renderPlantilla(plantilla, datos, PLANTILLA_CANCELACION_DEFAULT);
 }
 
 /** Mensaje para retomar contacto con un paciente que hace tiempo no viene. */
