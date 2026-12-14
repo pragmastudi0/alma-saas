@@ -8,7 +8,9 @@ import type { CobroSena } from '@/components/sena-link-boton';
 import { BackLink } from '@/components/back-link';
 import { nombrePaciente } from '@/lib/caja';
 import { horaCorta, pesos } from '@/lib/format';
-import { etiquetaDia } from '@/lib/fecha';
+import { etiquetaDia, hoyISO } from '@/lib/fecha';
+import { cargarPlantillas, cuandoTexto, cuerpoPara, opcionesPara, renderPlantilla } from '@/lib/plantillas';
+import { siteUrl } from '@/lib/mp';
 import { senaModoDe } from '@/lib/sena';
 import type { Estado } from '@/lib/turno';
 
@@ -32,12 +34,12 @@ export default async function TurnoDetallePage({ params }: { params: Promise<{ i
     supabase
       .from('alma_appointments')
       .select(
-        'id, fecha, hora, duracion_min, precio, sena_monto, sena_pagada, estado, mp_init_point, patient_id, service_id, employee_id, reprogramado_a',
+        'id, fecha, hora, duracion_min, precio, sena_monto, sena_pagada, estado, mp_init_point, patient_id, service_id, employee_id, reprogramado_a, recordatorio_at',
       )
       .eq('id', id)
       .maybeSingle(),
     supabase.from('alma_mp_accounts').select('tenant_id').maybeSingle(),
-    supabase.from('alma_tenants').select('settings').maybeSingle(),
+    supabase.from('alma_tenants').select('nombre, timezone, slug, settings').maybeSingle(),
     // Movimientos de caja de este turno: si los hay, avisamos antes de borrarlo.
     supabase
       .from('alma_cash_entries')
@@ -53,7 +55,7 @@ export default async function TurnoDetallePage({ params }: { params: Promise<{ i
   }
   if (!data) notFound();
 
-  const [{ data: pac }, { data: servicio }, { data: empleado }] = await Promise.all([
+  const [{ data: pac }, { data: servicio }, { data: empleado }, plantillas] = await Promise.all([
     data.patient_id
       ? supabase
           .from('alma_patients')
@@ -67,6 +69,7 @@ export default async function TurnoDetallePage({ params }: { params: Promise<{ i
     data.employee_id
       ? supabase.from('alma_employees').select('nombre').eq('id', data.employee_id).maybeSingle()
       : Promise.resolve({ data: null }),
+    cargarPlantillas(supabase),
   ]);
 
   const nombreCompleto = nombrePaciente(pac) || 'Paciente';
@@ -78,6 +81,23 @@ export default async function TurnoDetallePage({ params }: { params: Promise<{ i
     plantilla_cancelacion?: string | null;
   } | null;
   const senaModo = senaModoDe(tenant?.settings);
+
+  // Recordatorio: cada plantilla ya completada con los datos de este turno.
+  const datosMensaje = {
+    nombre: pac?.nombre ?? 'Paciente',
+    apellido: pac?.apellido ?? '',
+    cuando: cuandoTexto(data.fecha, hoyISO(tenant?.timezone)),
+    fecha: etiquetaDia(data.fecha),
+    hora: horaCorta(data.hora),
+    servicio: servicio?.nombre ?? '',
+    profesional: empleado?.nombre || tenant?.nombre || '',
+    consultorio: tenant?.nombre ?? '',
+    link_turno: tenant?.slug ? `${siteUrl()}/t/${tenant.slug}/turno/${data.id}` : '',
+  };
+  const opcionesRecordatorio = opcionesPara(plantillas, 'recordatorio').map((o) => ({
+    nombre: o.nombre,
+    mensaje: renderPlantilla(o.cuerpo, datosMensaje),
+  }));
 
   // Cómo cobra la seña este profesional: MP conectado > alias > nada.
   const alias = (settings?.alias_mp ?? '').trim();
@@ -164,7 +184,8 @@ export default async function TurnoDetallePage({ params }: { params: Promise<{ i
           id={data.id}
           estado={estado}
           cobro={cobro}
-          plantillaCancel={settings?.plantilla_cancelacion ?? ''}
+          plantillaCancel={cuerpoPara(plantillas, 'cancelacion', settings?.plantilla_cancelacion)}
+          recordatorio={{ opciones: opcionesRecordatorio, recordado: Boolean(data.recordatorio_at) }}
           reprogramarHref={reprogramarHref}
           senaModo={senaModo}
           wa={{

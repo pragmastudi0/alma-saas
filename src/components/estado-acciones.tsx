@@ -10,8 +10,8 @@ import {
   marcarAusente,
 } from '@/app/(app)/agenda/actions';
 import { SenaLinkBoton, type CobroSena, type WaCtx } from '@/components/sena-link-boton';
-import { WhatsAppLink } from '@/components/whatsapp-link';
-import { mensajeCancelacion, mensajeRecordatorio, waLink } from '@/lib/whatsapp';
+import { RecordarWhatsApp, type OpcionRecordatorio } from '@/components/recordar-whatsapp';
+import { mensajeCancelacion, waLink } from '@/lib/whatsapp';
 import { SENA_MODO_DEFAULT, permiteConfirmarSinSena, type SenaModo } from '@/lib/sena';
 import type { AgendaState, Estado } from '@/lib/turno';
 
@@ -121,6 +121,7 @@ export function EstadoAcciones({
   wa,
   cobro,
   plantillaCancel = '',
+  recordatorio,
   reprogramarHref,
   senaModo = SENA_MODO_DEFAULT,
 }: {
@@ -129,6 +130,8 @@ export function EstadoAcciones({
   wa: WaCtx;
   cobro: CobroSena;
   plantillaCancel?: string;
+  /** Recordatorios ya completados con los datos del turno (la predeterminada primero). */
+  recordatorio?: { opciones: OpcionRecordatorio[]; recordado: boolean };
   reprogramarHref?: string;
   senaModo?: SenaModo;
 }) {
@@ -154,9 +157,14 @@ export function EstadoAcciones({
   if (estado === 'confirmado') {
     return (
       <div className="flex flex-col gap-2.5">
-        <WhatsAppLink href={waLink(wa.telefono, mensajeRecordatorio(wa.nombre, wa.fecha, wa.hora))}>
-          Recordar por WhatsApp
-        </WhatsAppLink>
+        {recordatorio && (
+          <RecordarWhatsApp
+            id={id}
+            telefono={wa.telefono}
+            opciones={recordatorio.opciones}
+            recordado={recordatorio.recordado}
+          />
+        )}
         <Accion action={completarTurno} id={id} variant="primary">
           Marcar como completado
         </Accion>

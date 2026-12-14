@@ -153,6 +153,25 @@ async function main() {
   ]);
   if (apptErr) throw apptErr;
 
+  // 3d. plantillas de recordatorio demo (una predeterminada y una alternativa)
+  const { error: tplErr } = await admin.from('alma_message_templates').insert([
+    {
+      tenant_id: tenantId,
+      tipo: 'recordatorio',
+      nombre: 'Recordatorio cordial',
+      cuerpo:
+        'Hola {nombre}! Te recuerdo que tenés turno {cuando} a las {hora} con {profesional}. Si no podés venir, avisame por acá. ¡Nos vemos!',
+      predeterminada: true,
+    },
+    {
+      tenant_id: tenantId,
+      tipo: 'recordatorio',
+      nombre: 'Recordatorio con link',
+      cuerpo: 'Hola {nombre}! Tu turno es {cuando} a las {hora}. Acá tenés los datos: {link_turno}',
+    },
+  ]);
+  if (tplErr) throw tplErr;
+
   const { error: cashErr } = await admin.from('alma_cash_entries').insert([
     {
       tenant_id: tenantId,

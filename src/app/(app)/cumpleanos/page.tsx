@@ -1,7 +1,7 @@
 import { createServerSupabase } from '@/lib/supabase/server';
 import { getSessionContext } from '@/lib/tenant';
 import { cargarCumpleanos } from '@/lib/cumpleanos';
-import { PLANTILLA_CUMPLEANOS_DEFAULT } from '@/lib/whatsapp';
+import { cargarPlantillas, cuerpoPara } from '@/lib/plantillas';
 import { CumpleanosCard } from '@/components/cumpleanos-card';
 import { EmptyState } from '@/components/empty-state';
 import { redirect } from 'next/navigation';
@@ -12,9 +12,12 @@ export default async function CumpleanosPage() {
   const supabase = await createServerSupabase();
   const { data: tenant, error } = await supabase.from('alma_tenants').select('timezone, settings').eq('id', ctx.tenantId).single();
   if (error || !tenant) throw new Error('No pudimos cargar los cumpleaños.');
-  const cumpleanos = await cargarCumpleanos(supabase, ctx.tenantId, tenant.timezone);
+  const [cumpleanos, plantillas] = await Promise.all([
+    cargarCumpleanos(supabase, ctx.tenantId, tenant.timezone),
+    cargarPlantillas(supabase),
+  ]);
   const settings = tenant.settings as { plantilla_cumpleanos?: string | null };
-  const plantilla = settings.plantilla_cumpleanos ?? PLANTILLA_CUMPLEANOS_DEFAULT;
+  const plantilla = cuerpoPara(plantillas, 'cumpleanos', settings.plantilla_cumpleanos);
   const hoy = cumpleanos.filter((c) => c.dias === 0);
   const proximos = cumpleanos.filter((c) => c.dias > 0);
 

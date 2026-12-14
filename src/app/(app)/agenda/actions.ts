@@ -414,6 +414,32 @@ export async function cancelarTurno(_prev: AgendaState, formData: FormData): Pro
   return transicionar(formData, ['pendiente_sena', 'confirmado'], { estado: 'cancelado' });
 }
 
+/**
+ * Marca que el profesional abrió el recordatorio por WhatsApp de un turno
+ * confirmado. wa.me no avisa si el mensaje salió: es la marca de "ya lo abrí".
+ */
+export async function marcarRecordado(_prev: AgendaState, formData: FormData): Promise<AgendaState> {
+  const ctx = await getSessionContext();
+  if (!ctx) redirect('/login');
+
+  const parsed = idSchema.safeParse({ id: formData.get('id') });
+  if (!parsed.success) return { error: 'Turno inválido.' };
+
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase
+    .from('alma_appointments')
+    .update({ recordatorio_at: new Date().toISOString() })
+    .eq('id', parsed.data.id)
+    .eq('estado', 'confirmado')
+    .select('id');
+  if (error) return { error: 'No pudimos marcar el recordatorio.' };
+  if (!data?.length) return { error: 'Ese turno ya no está confirmado.' };
+
+  revalidatePath('/hoy');
+  revalidatePath('/agenda/[id]', 'page');
+  return { info: 'Recordado.' };
+}
+
 /** confirmado → ausente. */
 export async function marcarAusente(_prev: AgendaState, formData: FormData): Promise<AgendaState> {
   return transicionar(formData, ['confirmado'], { estado: 'ausente' });
